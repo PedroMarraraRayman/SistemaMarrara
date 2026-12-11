@@ -1,5 +1,7 @@
+import os
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
+from PIL import Image
 
 # Configurações de aparência
 ctk.set_appearance_mode("dark")  # "dark", "light" ou "system"
@@ -11,9 +13,9 @@ class SistemaApp(ctk.CTk):
         super().__init__()
 
         # Configuração da janela principal
-        self.title("Sistema de Utilitários - Calculadora & Notas")
-        self.geometry("700x500")
-        self.minsize(600, 450)
+        self.title("Sistema de Utilitários - Calculadora, Notas & Imagens")
+        self.geometry("760x540")
+        self.minsize(640, 480)
 
         # Configuração do grid principal (1 linha, 2 colunas)
         self.grid_rowconfigure(0, weight=1)
@@ -45,6 +47,13 @@ class SistemaApp(ctk.CTk):
         )
         self.btn_notas.grid(row=2, column=0, padx=20, pady=10)
 
+        self.btn_imagens = ctk.CTkButton(
+            self.sidebar_frame,
+            text="Imagens",
+            command=self.mostrar_imagens,
+        )
+        self.btn_imagens.grid(row=3, column=0, padx=20, pady=10)
+
         # Seletor de tema no rodapé do menu
         self.tema_label = ctk.CTkLabel(
             self.sidebar_frame, text="Tema:", anchor="w"
@@ -60,20 +69,32 @@ class SistemaApp(ctk.CTk):
         # ================= TELAS (FRAMES) =================
         self.frame_calculadora = self.criar_frame_calculadora()
         self.frame_notas = self.criar_frame_notas()
+        self.frame_imagens = self.criar_frame_imagens()
 
         # Inicia mostrando a calculadora
         self.mostrar_calculadora()
 
     # ---------------- LÓGICA DE NAVEGAÇÃO ----------------
-    def mostrar_calculadora(self):
+    def ocultar_telas(self):
+        self.frame_calculadora.grid_forget()
         self.frame_notas.grid_forget()
+        self.frame_imagens.grid_forget()
+
+    def mostrar_calculadora(self):
+        self.ocultar_telas()
         self.frame_calculadora.grid(
             row=0, column=1, sticky="nsew", padx=20, pady=20
         )
 
     def mostrar_notas(self):
-        self.frame_calculadora.grid_forget()
+        self.ocultar_telas()
         self.frame_notas.grid(row=0, column=1, sticky="nsew", padx=20, pady=20)
+
+    def mostrar_imagens(self):
+        self.ocultar_telas()
+        self.frame_imagens.grid(
+            row=0, column=1, sticky="nsew", padx=20, pady=20
+        )
 
     def mudar_tema(self, novo_tema):
         ctk.set_appearance_mode(novo_tema.lower())
@@ -128,7 +149,6 @@ class SistemaApp(ctk.CTk):
         ]
 
         for texto, linha, coluna in botoes:
-            # Destaque visual para operadores e botão de igual
             cor = (
                 "#1f6aa5"
                 if texto in ["/", "*", "-", "+", "="]
@@ -163,7 +183,6 @@ class SistemaApp(ctk.CTk):
             self.visor_var.set(self.expressao if self.expressao else "0")
         elif tecla == "=":
             try:
-                # Substitui % por /100 para cálculos simples de porcentagem
                 expr_tratada = self.expressao.replace("%", "/100")
                 resultado = str(eval(expr_tratada))
                 self.visor_var.set(resultado)
@@ -253,6 +272,225 @@ class SistemaApp(ctk.CTk):
                 conteudo = arquivo.read()
             self.caixa_texto.delete("1.0", "end")
             self.caixa_texto.insert("1.0", conteudo)
+
+    # ---------------- TELA 3: VISUALIZADOR DE IMAGENS ----------------
+    def criar_frame_imagens(self):
+        frame = ctk.CTkFrame(self)
+        frame.grid_rowconfigure(1, weight=1)
+        frame.grid_columnconfigure(0, weight=1)
+
+        # Estado interno do visualizador
+        self.imagem_original = None
+        self.ctk_imagem_atual = None
+        self.lista_imagens = []
+        self.indice_imagem = -1
+        self.zoom_fator = 1.0
+        self.angulo_rotacao = 0
+        self._resize_job = None
+
+        # Barra superior
+        top_bar = ctk.CTkFrame(frame, fg_color="transparent")
+        top_bar.grid(row=0, column=0, padx=10, pady=(10, 5), sticky="ew")
+
+        titulo = ctk.CTkLabel(
+            top_bar,
+            text="Visualizador de Imagens",
+            font=ctk.CTkFont(size=18, weight="bold"),
+        )
+        titulo.pack(side="left")
+
+        btn_girar = ctk.CTkButton(
+            top_bar, text="Girar ↻", width=80, command=self.girar_imagem
+        )
+        btn_girar.pack(side="right", padx=(5, 0))
+
+        btn_abrir = ctk.CTkButton(
+            top_bar, text="Abrir Imagem", width=110, command=self.abrir_imagem
+        )
+        btn_abrir.pack(side="right", padx=5)
+
+        # Área central onde a imagem é exibida
+        self.area_imagem = ctk.CTkFrame(frame, fg_color=("gray85", "gray15"))
+        self.area_imagem.grid(
+            row=1, column=0, padx=10, pady=5, sticky="nsew"
+        )
+        self.area_imagem.bind("<Configure>", self._ao_redimensionar_area)
+
+        self.label_imagem = ctk.CTkLabel(
+            self.area_imagem,
+            text="Nenhuma imagem aberta.\nClique em 'Abrir Imagem' para começar.",
+            font=ctk.CTkFont(size=14),
+        )
+        self.label_imagem.place(relx=0.5, rely=0.5, anchor="center")
+
+        # Barra inferior (navegação, zoom e informações)
+        bottom_bar = ctk.CTkFrame(frame, fg_color="transparent")
+        bottom_bar.grid(row=2, column=0, padx=10, pady=(5, 10), sticky="ew")
+
+        btn_anterior = ctk.CTkButton(
+            bottom_bar,
+            text="◀",
+            width=40,
+            command=lambda: self.navegar_imagem(-1),
+        )
+        btn_anterior.pack(side="left", padx=(0, 5))
+
+        btn_proxima = ctk.CTkButton(
+            bottom_bar,
+            text="▶",
+            width=40,
+            command=lambda: self.navegar_imagem(1),
+        )
+        btn_proxima.pack(side="left", padx=(0, 10))
+
+        self.info_imagem_label = ctk.CTkLabel(
+            bottom_bar, text="Sem arquivo", font=ctk.CTkFont(size=12)
+        )
+        self.info_imagem_label.pack(side="left", padx=5)
+
+        btn_zoom_mais = ctk.CTkButton(
+            bottom_bar,
+            text="+",
+            width=36,
+            command=lambda: self.alterar_zoom(0.25),
+        )
+        btn_zoom_mais.pack(side="right", padx=(5, 0))
+
+        btn_reset_zoom = ctk.CTkButton(
+            bottom_bar, text="Reset", width=60, command=self.resetar_zoom
+        )
+        btn_reset_zoom.pack(side="right", padx=5)
+
+        btn_zoom_menos = ctk.CTkButton(
+            bottom_bar,
+            text="-",
+            width=36,
+            command=lambda: self.alterar_zoom(-0.25),
+        )
+        btn_zoom_menos.pack(side="right", padx=5)
+
+        return frame
+
+    def abrir_imagem(self):
+        extensoes = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp")
+        caminho = filedialog.askopenfilename(
+            title="Selecionar imagem",
+            filetypes=[
+                (
+                    "Imagens",
+                    "*.png *.jpg *.jpeg *.bmp *.gif *.webp",
+                ),
+                ("Todos os arquivos", "*.*"),
+            ],
+        )
+        if not caminho:
+            return
+
+        # Carrega todas as imagens da mesma pasta para permitir navegação
+        pasta = os.path.dirname(caminho)
+        self.lista_imagens = sorted(
+            [
+                os.path.join(pasta, f)
+                for f in os.listdir(pasta)
+                if f.lower().endswith(extensoes)
+            ]
+        )
+
+        caminho_norm = os.path.normcase(os.path.abspath(caminho))
+        self.indice_imagem = 0
+        for idx, item in enumerate(self.lista_imagens):
+            if os.path.normcase(os.path.abspath(item)) == caminho_norm:
+                self.indice_imagem = idx
+                break
+
+        self.carregar_imagem(caminho)
+
+    def carregar_imagem(self, caminho):
+        try:
+            with Image.open(caminho) as img:
+                self.imagem_original = img.copy()
+            self.zoom_fator = 1.0
+            self.angulo_rotacao = 0
+            self.atualizar_exibicao_imagem()
+        except Exception as e:
+            messagebox.showerror(
+                "Erro", f"Não foi possível abrir a imagem:\n{e}"
+            )
+
+    def navegar_imagem(self, direcao):
+        if not self.lista_imagens:
+            return
+        self.indice_imagem = (self.indice_imagem + direcao) % len(self.lista_imagens)
+        self.carregar_imagem(self.lista_imagens[self.indice_imagem])
+
+    def girar_imagem(self):
+        if self.imagem_original is None:
+            return
+        self.angulo_rotacao = (self.angulo_rotacao + 90) % 360
+        self.atualizar_exibicao_imagem()
+
+    def alterar_zoom(self, delta):
+        if self.imagem_original is None:
+            return
+        self.zoom_fator = max(0.25, min(3.0, self.zoom_fator + delta))
+        self.atualizar_exibicao_imagem()
+
+    def resetar_zoom(self):
+        if self.imagem_original is None:
+            return
+        self.zoom_fator = 1.0
+        self.angulo_rotacao = 0
+        self.atualizar_exibicao_imagem()
+
+    def _ao_redimensionar_area(self, event):
+        if self.imagem_original is None:
+            return
+        if self._resize_job is not None:
+            self.after_cancel(self._resize_job)
+        self._resize_job = self.after(80, self.atualizar_exibicao_imagem)
+
+    def atualizar_exibicao_imagem(self):
+        if self.imagem_original is None:
+            return
+
+        # Aplica rotação no sentido horário
+        img_processada = (
+            self.imagem_original.rotate(-self.angulo_rotacao, expand=True)
+            if self.angulo_rotacao != 0
+            else self.imagem_original
+        )
+
+        # Calcula tamanho proporcional à área disponível
+        largura_area = max(self.area_imagem.winfo_width() - 20, 380)
+        altura_area = max(self.area_imagem.winfo_height() - 20, 280)
+
+        proporcao = min(
+            largura_area / img_processada.width,
+            altura_area / img_processada.height,
+        )
+        escala_final = proporcao * self.zoom_fator
+
+        nova_largura = max(1, int(img_processada.width * escala_final))
+        nova_altura = max(1, int(img_processada.height * escala_final))
+
+        self.ctk_imagem_atual = ctk.CTkImage(
+            light_image=img_processada,
+            dark_image=img_processada,
+            size=(nova_largura, nova_altura),
+        )
+        self.label_imagem.configure(image=self.ctk_imagem_atual, text="")
+
+        # Atualiza legenda inferior com informações do arquivo
+        nome_arquivo = os.path.basename(self.lista_imagens[self.indice_imagem])
+        if len(nome_arquivo) > 24:
+            nome_arquivo = nome_arquivo[:21] + "..."
+
+        pos_texto = f"({self.indice_imagem + 1}/{len(self.lista_imagens)})"
+        dim_texto = f"{self.imagem_original.width}x{self.imagem_original.height}"
+        zoom_texto = f"{int(self.zoom_fator * 100)}%"
+        self.info_imagem_label.configure(
+            text=f"{nome_arquivo} {pos_texto} | {dim_texto} | {zoom_texto}"
+        )
 
 
 if __name__ == "__main__":
